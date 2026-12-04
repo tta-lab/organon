@@ -27,8 +27,34 @@ func newProjectCmd() *cobra.Command {
 	cmd.AddCommand(newProjectGetCmd())
 	cmd.AddCommand(newProjectResolveCmd())
 	cmd.AddCommand(newProjectResolveWorktreeCmd())
+	cmd.AddCommand(newProjectCheckoutCmd(true), newProjectCheckoutCmd(false))
 	cmd.AddCommand(newProjectJumpCmd())
 	return cmd
+}
+
+func newProjectCheckoutCmd(open bool) *cobra.Command {
+	name := "checkout-resolve"
+	short := "Resolve a prepared branch checkout"
+	if open {
+		name = "checkout-open"
+		short = "Prepare a branch checkout"
+	}
+	return &cobra.Command{Use: name + " <project> <branch>", Short: short, Args: cobra.ExactArgs(2), SilenceUsage: true,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			store := project.NewStore(config.ProjectsPath())
+			var result og.Checkout
+			var err error
+			if open {
+				result, err = og.OpenCheckout(cmd.Context(), store, args[0], args[1])
+			} else {
+				result, err = og.ResolveCheckout(cmd.Context(), store, args[0], args[1])
+			}
+			if err != nil {
+				return err
+			}
+			return json.NewEncoder(cmd.OutOrStdout()).Encode(result)
+		},
+	}
 }
 
 func newProjectResolveWorktreeCmd() *cobra.Command {

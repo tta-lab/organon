@@ -6,6 +6,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/tta-lab/organon/internal/og"
 	"github.com/tta-lab/organon/internal/project"
 )
 
@@ -35,7 +36,18 @@ func discoveryTool(name, title, description string) *mcp.Tool {
 	}}
 }
 
+type checkoutOpenInput struct {
+	Project string `json:"project"`
+	Branch  string `json:"branch"`
+}
+
 func addProjectTools(server *mcp.Server, projects *project.Store) {
+	mcp.AddTool(server, ogTool("checkout_open", "Prepare a branch checkout",
+		"Prepare a local project branch checkout and run its optional initializer.", false, true, false),
+		func(ctx context.Context, _ *mcp.CallToolRequest, in checkoutOpenInput) (*mcp.CallToolResult, og.Checkout, error) {
+			result, err := og.OpenCheckout(ctx, projects, in.Project, in.Branch)
+			return nil, result, err
+		})
 	projectListHandler := func(
 		_ context.Context, _ *mcp.CallToolRequest, input projectListInput,
 	) (*mcp.CallToolResult, projectListOutput, error) {

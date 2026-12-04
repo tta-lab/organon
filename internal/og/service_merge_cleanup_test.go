@@ -221,10 +221,10 @@ func TestPRMergeRealMergeRetriesPostMergeCleanupWithoutSecondForgeCall(t *testin
 		Forgejo: ogconfig.ForgejoConfig{AllowedBaseURLs: []string{"https://forge.example"}},
 		Impri:   &ogconfig.ImpriConfig{BaseURL: server.URL, APIKey: "im_test"},
 	})
-	if _, err := service.PRMerge(Request{WorkDir: repo, Index: 7}); err != nil {
+	if _, err := service.PRMerge(Request{WorkDir: repo, Index: 7, SelectedBranch: "feature/merge"}); err != nil {
 		t.Fatalf("create merge action: %v", err)
 	}
-	first, err := service.PRMerge(Request{WorkDir: repo, Index: 7})
+	first, err := service.PRMerge(Request{WorkDir: repo, Index: 7, SelectedBranch: "feature/merge"})
 	var retryErr *PRMergeRetryableError
 	if err == nil || !errors.As(err, &retryErr) || first.Merge == nil ||
 		first.Merge.Status != PRMergeStatusExecuted || !first.Merge.Retryable ||
@@ -235,7 +235,7 @@ func TestPRMergeRealMergeRetriesPostMergeCleanupWithoutSecondForgeCall(t *testin
 	if mergeCalls.Load() != 1 || resultReports.Load() != 1 {
 		t.Fatalf("after partial cleanup: merges=%d reports=%d", mergeCalls.Load(), resultReports.Load())
 	}
-	second, err := service.PRMerge(Request{WorkDir: repo, Index: 7})
+	second, err := service.PRMerge(Request{WorkDir: repo, Index: 7, SelectedBranch: "feature/merge", MergeRecovery: true})
 	if err != nil || second.Merge == nil || second.Merge.Status != PRMergeStatusExecuted ||
 		second.Merge.Retryable || second.Merge.NextAction != PRMergeNextNone ||
 		second.Merge.CleanupError != "" {

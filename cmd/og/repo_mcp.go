@@ -10,6 +10,7 @@ import (
 )
 
 type repoDiffInput struct {
+	Branch  string `json:"branch,omitempty" jsonschema:"prepared branch checkout"`
 	Project string `json:"project" jsonschema:"project reference or exact registered checkout path"`
 	Path    string `json:"path,omitempty" jsonschema:"optional repository-relative file or directory path"`
 }
@@ -19,6 +20,7 @@ type repoDiffOutput struct {
 	og.WorkingDiffResult
 }
 type repoStatusInput struct {
+	Branch  string `json:"branch,omitempty" jsonschema:"prepared branch checkout"`
 	Project string `json:"project" jsonschema:"project reference or exact registered checkout path"`
 }
 type repoStatusOutput struct {
@@ -26,6 +28,7 @@ type repoStatusOutput struct {
 	og.RepositoryStatus
 }
 type repoCommitsInput struct {
+	Branch  string `json:"branch,omitempty" jsonschema:"prepared branch checkout"`
 	Project string `json:"project" jsonschema:"project reference or exact registered checkout path"`
 	Ref     string `json:"ref,omitempty" jsonschema:"head or default; defaults to head"`
 	Limit   *int   `json:"limit,omitempty" jsonschema:"number of commits; defaults to 20, maximum 100"`
@@ -55,7 +58,7 @@ func addRepoTools(server *mcp.Server, projects *project.Store) {
 	), func(ctx context.Context, _ *mcp.CallToolRequest, in repoStatusInput) (
 		*mcp.CallToolResult, repoStatusOutput, error,
 	) {
-		entry, err := resolveOGProject(projects, in.Project)
+		entry, err := resolveCheckoutEntry(ctx, projects, in.Project, in.Branch)
 		if err != nil {
 			return nil, repoStatusOutput{}, err
 		}
@@ -76,7 +79,7 @@ func addRepoTools(server *mcp.Server, projects *project.Store) {
 	), func(ctx context.Context, _ *mcp.CallToolRequest, in repoCommitsInput) (
 		*mcp.CallToolResult, repoCommitsOutput, error,
 	) {
-		entry, err := resolveOGProject(projects, in.Project)
+		entry, err := resolveCheckoutEntry(ctx, projects, in.Project, in.Branch)
 		if err != nil {
 			return nil, repoCommitsOutput{}, err
 		}
@@ -123,7 +126,7 @@ func addRepoTools(server *mcp.Server, projects *project.Store) {
 	), func(ctx context.Context, _ *mcp.CallToolRequest, in repoDiffInput) (
 		*mcp.CallToolResult, repoDiffOutput, error,
 	) {
-		entry, err := resolveOGProject(projects, in.Project)
+		entry, err := resolveCheckoutEntry(ctx, projects, in.Project, in.Branch)
 		if err != nil {
 			return nil, repoDiffOutput{}, err
 		}
@@ -133,4 +136,17 @@ func addRepoTools(server *mcp.Server, projects *project.Store) {
 		}
 		return nil, repoDiffOutput{Project: entry.Alias, WorkingDiffResult: result}, nil
 	})
+}
+
+func resolveCheckoutEntry(ctx context.Context, projects *project.Store, ref, branch string) (project.Entry, error) {
+	entry, err := resolveOGProject(projects, ref)
+	if err != nil || branch == "" {
+		return entry, err
+	}
+	selected, err := og.ResolveCheckout(ctx, projects, ref, branch)
+	if err != nil {
+		return project.Entry{}, err
+	}
+	entry.Path = selected.Path
+	return entry, nil
 }

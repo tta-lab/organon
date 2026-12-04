@@ -5,11 +5,13 @@ case-insensitive project reference: canonical alias, checkout basename, or
 remote repository basename. Exact alias matches take priority; ambiguous and
 unknown references fail safely and point to `og project find` or `og project list`.
 `clone` accepts exactly one of a registered project reference or an HTTP(S) URL.
-URL mode may use an optional new `alias` or the `reference` flag. Push, pull,
-and PR tools take one of `project` or `worktree`. The worktree is an exact,
-absolute linked checkout root on the server. Git verifies that it belongs to
-a registered repository. For example, `push({"worktree":"/absolute/feature"})`
-infers the project and pushes the branch in that directory.
+URL mode may use an optional new `alias` or the `reference` flag. `checkout_open`
+prepares a project and branch. Push, pull, PR operations, source tools, and
+current-checkout repository inspection use required `project` and optional
+`branch`; a supplied branch selects an already prepared checkout without switching.
+In worktree mode a merge requires an explicit branch. For a linked merge supply
+an explicit PR ID and repeat project, branch, PR ID,
+and mode for recovery. The branch must match the PR head.
 
 Source tools are strictly read-only and closed-world. Their `project` selector
 accepts a registered reference or the exact absolute path of a registered
@@ -38,6 +40,7 @@ Unlike the shell `og pr` command, this typed interface also exposes
 
 Tools:
 
+  checkout_open           # prepare a project branch checkout
   project_list            # list registered projects, optionally archived
   project_find            # find active projects and local references
   project_get             # get one registered project by exact reference

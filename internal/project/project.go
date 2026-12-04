@@ -9,6 +9,7 @@ type Entry struct {
 	Path      string `toml:"path" json:"path"`
 	Remote    string `toml:"remote" json:"remote"`
 	Archived  bool   `toml:"-"    json:"archived"`
+	Worktree  bool   `toml:"worktree" json:"worktree"`
 	Reference bool   `toml:"-"    json:"reference,omitempty"`
 }
 

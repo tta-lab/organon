@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -26,9 +27,11 @@ func testWorktreeCheckout(t *testing.T) (*project.Store, string, string) {
 	runRepoMCPGit(t, root, "init", "-qb", "main", checkout)
 	runRepoMCPGit(t, checkout, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
 		"commit", "--allow-empty", "-qm", "initial")
+	runRepoMCPGit(t, checkout, "update-ref", "refs/remotes/origin/main", "HEAD")
+	runRepoMCPGit(t, checkout, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
 	runRepoMCPGit(t, checkout, "worktree", "add", "-qb", "feature", worktree)
 	registry := filepath.Join(root, "projects.toml")
-	config := fmt.Sprintf("[ko]\npath = %q\nremote = \"https://example.com/team/repo.git\"\n", checkout)
+	config := fmt.Sprintf("[ko]\npath = %q\nremote = \"https://example.com/team/repo.git\"\nworktree = true\n", checkout)
 	if err := os.WriteFile(registry, []byte(config), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +205,12 @@ func TestCLIResolveWorktreeRejectsNestedRegisteredRoot(t *testing.T) {
 }
 
 func TestMCPWorktreeSelection(t *testing.T) {
-	projects, _, worktree := testWorktreeCheckout(t)
+	projects, _, _ := testWorktreeCheckout(t)
+	selected, err := og.OpenCheckout(context.Background(), projects, "ko", "mcp/feature")
+	if err != nil {
+		t.Fatal(err)
+	}
+	worktree := selected.Path
 	record := func(req og.Request) error {
 		if req.WorkDir != worktree || req.Context == nil {
 			return fmt.Errorf("unexpected worktree request: %+v", req)
@@ -235,11 +243,11 @@ func TestMCPWorktreeSelection(t *testing.T) {
 		name string
 		args map[string]any
 	}{
-		{"push", map[string]any{"worktree": worktree}},
-		{"pull", map[string]any{"worktree": worktree}},
-		{"pr_create", map[string]any{"worktree": worktree, "title": "feature"}},
-		{"pr_get", map[string]any{"worktree": worktree, "pr_id": 7}},
-		{"pr_merge", map[string]any{"worktree": worktree, "pr_id": 7}},
+		{"push", map[string]any{"project": "ko", "branch": "mcp/feature"}},
+		{"pull", map[string]any{"project": "ko", "branch": "mcp/feature"}},
+		{"pr_create", map[string]any{"project": "ko", "branch": "mcp/feature", "title": "feature"}},
+		{"pr_get", map[string]any{"project": "ko", "branch": "mcp/feature", "pr_id": 7}},
+		{"pr_merge", map[string]any{"project": "ko", "branch": "mcp/feature", "pr_id": 7}},
 	} {
 		out, bad := sourceCall(t, session, tc.name, tc.args)
 		if bad || out["project"] != "ko" {
@@ -247,10 +255,112 @@ func TestMCPWorktreeSelection(t *testing.T) {
 		}
 	}
 	for _, args := range []map[string]any{
-		{}, {"project": "ko", "worktree": worktree}, {"worktree": ""}, {"worktree": "feature"},
+		{}, {"project": "ko", "worktree": worktree}, {"project": "ko", "branch": "missing"}, {"worktree": "feature"},
 	} {
 		if out, bad := sourceCall(t, session, "push", args); !bad {
 			t.Fatalf("push accepted selector %v: %v", args, out)
 		}
+	}
+}
+
+func TestMCPBranchSourceAndReadOnlySelection(t *testing.T) {
+	projects, checkout, _ := testWorktreeCheckout(t)
+	session := connectDirectMCP(t, &directExecutor{}, projects)
+	args := map[string]any{"project": "ko", "branch": "topic/read"}
+	if _, bad := sourceCall(t, session, "repo_status", args); !bad {
+		t.Fatal("missing checkout resolved")
+	}
+	result, bad := sourceCall(t, session, "checkout_open", args)
+	if bad {
+		t.Fatalf("open: %v", result)
+	}
+	path, ok := result["path"].(string)
+	if !ok || path == "" {
+		t.Fatalf("path: %v", result)
+	}
+	if err := os.WriteFile(filepath.Join(path, "branch-only.txt"), []byte("branch content"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, bad := sourceCall(t, session, "source_read", map[string]any{"project": "ko", "branch": "topic/read", "path": "branch-only.txt"}) //nolint:lll // Fixture data is kept together.
+	if bad || out["project"] != "ko" {
+		t.Fatalf("branch read: %v %v", out, bad)
+	}
+	if _, bad = sourceCall(t, session, "source_read", map[string]any{"project": "ko", "path": "branch-only.txt"}); !bad {
+		t.Fatal("registered checkout read branch-only file")
+	}
+	if _, bad = sourceCall(t, session, "source_read", map[string]any{"project": "ko", "branch": "topic/missing", "path": "branch-only.txt"}); !bad { //nolint:lll // Fixture data is kept together.
+		t.Fatal("missing branch fell back")
+	}
+	if branch := repoMCPGitOutput(t, checkout, "branch", "--show-current"); branch != "main" {
+		t.Fatalf("read switched registered checkout: %s", branch)
+	}
+}
+
+func TestCLIWorktreeModeGate(t *testing.T) {
+	projects, checkout, worktree := testWorktreeCheckout(t)
+	registry := filepath.Join(filepath.Dir(checkout), "projects.toml")
+	content := fmt.Sprintf("[ko]\npath = %q\nremote = \"https://example.com/team/repo.git\"\n", checkout)
+	if err := os.WriteFile(registry, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	executor := &directExecutor{gitPush: func(og.Request) (og.Response, error) {
+		called = true
+		return og.Response{Message: "pushed"}, nil
+	}}
+	if _, _, err := runDirectCLI(t, executor, projects, "", "push", "--worktree", worktree); err == nil || called {
+		t.Fatalf("disabled mode accepted linked checkout: %v", err)
+	}
+	_, entry, err := og.ResolveEnclosingWorktree(context.Background(), worktree, projects)
+	if err != nil || entry.Alias != "ko" {
+		t.Fatalf("preview ownership with mode disabled: %+v %v", entry, err)
+	}
+}
+
+func TestMCPMergeRequiresBranchInWorktreeMode(t *testing.T) {
+	projects, checkout, _ := testWorktreeCheckout(t)
+	if _, err := og.OpenCheckout(context.Background(), projects, "ko", "topic/merge"); err != nil {
+		t.Fatal(err)
+	}
+	merges, reads, checks := 0, 0, 0
+	executor := &directExecutor{
+		prMerge: func(req og.Request) (og.Response, error) {
+			merges++
+			return og.Response{Merge: &og.PRMergeResult{ApprovalPolicy: "none", Status: og.PRMergeStatusExecuted,
+				Snapshot:   og.PRMergeSnapshot{PRNumber: req.Index, PRURL: "https://example.com/team/repo/pulls/7"},
+				NextAction: og.PRMergeNextNone, Completion: "cleanup complete"}}, nil
+		},
+		prGet: func(req og.Request) (og.Response, error) {
+			reads++
+			return og.Response{PR: &og.PullRequest{Index: req.Index, State: "open"}}, nil
+		},
+		prChecks: func(req og.Request) (og.Response, error) {
+			checks++
+			return og.Response{PR: &og.PullRequest{Index: req.Index, State: "open"}}, nil
+		},
+	}
+	session := connectDirectMCP(t, executor, projects)
+	if _, bad := sourceCall(t, session, "pr_merge", map[string]any{"project": "ko", "pr_id": 7}); !bad || merges != 0 {
+		t.Fatalf("branchless merge reached executor: bad=%v calls=%d", bad, merges)
+	}
+	_, missingBad := sourceCall(t, session, "pr_merge", map[string]any{
+		"project": "ko", "branch": "topic/missing", "pr_id": 7,
+	})
+	if bad := missingBad; !bad || merges != 0 {
+		t.Fatalf("missing linked checkout reached merge executor: bad=%v calls=%d", bad, merges)
+	}
+	if _, bad := sourceCall(t, session, "pr_get", map[string]any{"project": "ko", "pr_id": 7}); bad || reads != 1 {
+		t.Fatalf("ID read failed: bad=%v calls=%d", bad, reads)
+	}
+	if _, bad := sourceCall(t, session, "pr_checks", map[string]any{"project": "ko", "pr_id": 7}); bad || checks != 1 {
+		t.Fatalf("ID checks failed: bad=%v calls=%d", bad, checks)
+	}
+	registry := filepath.Join(filepath.Dir(checkout), "projects.toml")
+	config := fmt.Sprintf("[ko]\npath = %q\nremote = \"https://example.com/team/repo.git\"\n", checkout)
+	if err := os.WriteFile(registry, []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, bad := sourceCall(t, session, "pr_merge", map[string]any{"project": "ko", "pr_id": 7}); bad || merges != 1 {
+		t.Fatalf("ordinary ID merge: bad=%v calls=%d", bad, merges)
 	}
 }

@@ -74,13 +74,13 @@ GitHub uses the execution user's Git credential helper. See the README for
 setup and permissions. Forgejo provides merge and CI status. Use Woodpecker
 for CI logs.
 
-Run push, pull, and PR commands inside a linked worktree or its subdirectories.
+For projects with `worktree = true`, run push, pull, and PR commands inside a linked worktree or its subdirectories.
 Use `og --worktree /absolute/feature push` to select it from another directory.
 The path selects a linked checkout of a registered local repository and infers
 its project. Use `--project <reference>` to select the registered checkout.
 
 `og mcp` serves typed forge workflows over stdio. Push, pull, and PR tools take
-one of `project` and `worktree`. Push, pull, PR creation, and PR lookup with an
+required `project` and optional prepared `branch`. Push, pull, PR creation, and PR lookup with an
 omitted ID use the selected checkout's branch. A worktree pull only fast-forwards
 that branch. Real worktree merge cleanup removes the directory and its ignored
 files after verifying the matching feature head.

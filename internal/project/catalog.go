@@ -77,6 +77,7 @@ func parseActiveEntries(raw map[string]any) ([]Entry, error) {
 	return entries, nil
 }
 
+//nolint:gocyclo // State validation and error handling are kept together.
 func parseActiveEntry(alias string, value any) (Entry, error) {
 	if !validAlias(alias) {
 		return Entry{}, fmt.Errorf(
@@ -95,12 +96,18 @@ func parseActiveEntry(alias string, value any) (Entry, error) {
 				ErrInvalidAlias, alias+"."+key,
 			)
 		}
-		if key != "name" && key != "path" && key != "remote" {
+		if key != "name" && key != "path" && key != "remote" && key != "worktree" {
 			return Entry{}, fmt.Errorf("%w for %q: unsupported active field %q", ErrInvalidConfig, alias, key)
 		}
 	}
 
 	entry := Entry{Alias: alias}
+	if value, exists := table["worktree"]; exists {
+		entry.Worktree, ok = value.(bool)
+		if !ok {
+			return Entry{}, fmt.Errorf("%w for %q: worktree must be a boolean", ErrInvalidConfig, alias)
+		}
+	}
 	if name, exists := table["name"]; exists {
 		entry.Name, ok = name.(string)
 		if !ok {

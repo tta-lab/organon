@@ -79,6 +79,12 @@ dry-run. Typed MCP is the agent default; structured-flag CLI calls the same
 service. Tools never accept an Impri API key. Use this domain operation rather
 than invoking forge merge tooling directly.
 
+For branch-selected work, use MCP `checkout_open` with `project` and `branch`
+to prepare a checkout, then pass the same project and branch to checkout-based
+tools. See the [README](README.md#og--guarded-forge-operations) for project
+opt-in and initializer recovery. For a linked MCP merge, supply `project`,
+`branch`, and an explicit `pr_id`.
+
 Read `approval_policy` independently of `snapshot.execution_mode`. Under `none`,
 there is no Impri action, inbox, approval decision, receipt, or notification.
 `blocked` with `retry_same_request` means repeat the same checkout selector,
@@ -92,7 +98,8 @@ Direct dry-run is a non-destructive mock without checkout cleanup.
 
 The following approval lifecycle guidance applies to `approval_policy=impri`.
 Agents must treat `PRMergeResult` as the merge feedback contract. Every retry
-uses the same `project` reference or `worktree` path, explicit PR ID, and mode.
+uses the same MCP `project` and any supplied `branch`, or the same CLI
+checkout selector, with the explicit PR ID and mode.
 The returned `action_id` is informational for audit and the web inbox. Surface
 `inbox_url` for `status=pending` and wait. For an approved temporary failure or
 local `status=unavailable` (approval state unknown; no

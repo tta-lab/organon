@@ -99,10 +99,51 @@ is ignored by Git. Navidrome requires an admin account for this global change.
 
 ### `og` — guarded forge operations
 
+Enable feature worktrees per active project in `projects.toml`:
+
+```toml
+[example]
+path = "/absolute/path/to/checkout"
+remote = "https://example.com/team/repo.git"
+worktree = true
+```
+
+Omitting `worktree` or setting it to false uses the registered checkout. Open
+or resolve a branch locally:
+
+```sh
+og project checkout-open example feature/x
+og project checkout-resolve example feature/x
+# {"project":"example","branch":"feature/x","path":"/physical/checkout/root"}
+```
+
+Both commands emit only that JSON object on success and diagnostics on stderr
+on failure. Open uses local branches, origin-tracking refs and the locally known
+origin default branch, without fetching. Ordinary mode switches only a clean
+registered checkout. In worktree mode the default branch uses the registered
+checkout and feature branches use managed linked worktrees. Resolve never creates
+or switches a checkout. Branches checked out elsewhere are refused.
+
+For a new managed worktree, `.og/worktree-init.sh` is read from the tracked
+regular file in the local origin default commit and run with the worktree as
+its current directory. It must tolerate partial output after a failed run. A
+successful initialization runs once. A confirmed failure keeps the directory;
+a later explicit open retries it. If the outcome is unknown (for example an
+interrupted script), open and resolve report an unready checkout; inspect the
+worktree and its Git metadata before recovery, rather than blindly rerunning the
+script. The repository serializes opens; read-only selection does not wait for
+or start initialization. The state records are under `og-checkouts` in the Git
+common directory (`git rev-parse --git-common-dir`). For an unknown outcome,
+inspect the matching record and worktree, including any partial script output.
+Only after determining the outcome, an operator can set its `stage` to `ready`
+if initialization completed, or `failed` if a deliberate rerun is safe. After
+setting the stage, remove the matching `.running` marker if present, with no OG
+open in progress. Do not remove a lock belonging to another operator.
+
 Run `og pull`, `og push`, or `og pr find` inside a linked worktree or its
 subdirectories to use that worktree's branch. From elsewhere, use
-`og --worktree /absolute/path/to/feature push`. The worktree must belong to a
-registered local repository. Use `--project <reference>` to select its registered
+`og --worktree /absolute/path/to/feature push`. The project must have worktree
+mode enabled and the worktree must belong to a registered local repository. Use `--project <reference>` to select its registered
 checkout. Linked-worktree pulls only fast-forward the selected branch.
 
 For a local, read-only ownership query, pass an existing absolute directory in
@@ -276,7 +317,8 @@ cleans up the matching branch refs, then removes the directory. The registered
 checkout stays on its current branch and commit. Git protects tracked edits and
 ordinary untracked files. Ignored files, including local configuration and build
 output, can be removed with the directory. If cleanup fails after the merge, use
-the same worktree path and explicit PR ID to resume. If the directory is
+the same project, branch, explicit PR ID, and mode to resume through MCP (or the
+same worktree path through the CLI). If the directory is
 already gone and the response was lost, inspect the PR by canonical project
 alias and PR ID. `og pull` keeps its guarded closed-PR workflow in the
 registered checkout. Telegram, webhooks, a daemon, and Impri API-key
@@ -351,17 +393,17 @@ or network availability:
 }
 ```
 
-Use `project_get` or `project_list` to discover the exact five-field project
-record: alias, name, path, canonical remote, and archive state. Active aliases
-are single-layer names and cannot contain dots. Project registry updates are
-visible on the next MCP call. `push`, `pull`, and PR tools take one of
-`project` (a registered reference) and `worktree` (an absolute linked checkout root
-on the server). For example, `push({"worktree":"/absolute/path/to/feature"})`
-infers the project from Git and returns its canonical alias. Source tools also
-accept an absolute path exactly equal to a registered checkout; their file paths
-must remain within that checkout. `clone` accepts a URL instead. The `og` MCP process initializes configuration on its
-first forge call, then retains Git, registration, policy, credentials, or that
-initialization error for its lifetime.
+Use `project_get` or `project_list` to discover the configured project record,
+including `worktree`. MCP `checkout_open({"project":"example","branch":"feature/x"})`
+prepares a checkout. Push, pull, PR operations, source tools, and current-checkout
+repository inspection accept required `project` and optional `branch`; a branch
+selects only an already prepared checkout. Without it they use the registered
+checkout. Explicit PR IDs and commit comparisons remain project-scoped. In
+worktree mode `pr_merge` requires an explicit branch; a linked `pr_merge` also
+requires `pr_id`. Repeat `project`, `branch`, `pr_id`, and the same
+mode for cleanup or receipt recovery. Its branch must match the PR head. Source
+paths remain contained within the selected checkout. The MCP server initializes
+forge configuration on its first forge call and retains that result for its lifetime.
 
 `skill mcp` exposes `skill_list`, `skill_find`, and `skill_get`. With no project
 argument it searches only global skill directories. With an exact registered

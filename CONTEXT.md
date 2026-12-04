@@ -24,6 +24,10 @@ The local checkout named in a registered project's entry.
 An additional checkout of a registered project's local Git repository, with its
 own working files, staging area, and HEAD.
 
+**Checkout mode**:
+A registered project's policy for branch work. Ordinary mode uses the registered
+checkout. Worktree mode opts into a linked worktree per feature branch.
+
 **Derived clone path**:
 The controlled local destination computed from a URL clone's host, owner, and
 repository. Its owner and repository directory components are lowercase.

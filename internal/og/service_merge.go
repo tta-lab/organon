@@ -65,6 +65,18 @@ func (s Service) PRMerge(req Request) (Response, error) { //nolint:gocyclo
 		return Response{}, err
 	}
 	ctxInfo.ExplicitPR = req.Index > 0
+	ctxInfo.SelectedBranch = req.SelectedBranch
+	ctxInfo.MergeRecovery = req.MergeRecovery
+	if req.MergeRecovery {
+		base, known := defaultBranch(operationContext(ctxInfo), ctxInfo.RegisteredDir)
+		current, branchErr := controlledGitOutput(operationContext(ctxInfo), ctxInfo.WorkDir,
+			"symbolic-ref", "--quiet", "--short", "HEAD")
+		if req.Index <= 0 || req.SelectedBranch == "" || req.DryRun || ctxInfo.LinkedWorktree ||
+			!known || current != base || branchErr != nil {
+			return Response{}, fmt.Errorf(
+				"ordinary merge recovery requires the registered default checkout and an explicit PR and branch")
+		}
+	}
 	if ctxInfo.Provider == gitprovider.ProviderGitHub {
 		return Response{}, fmt.Errorf("GitHub pull request merge is not supported by og")
 	}
@@ -98,7 +110,7 @@ func (s Service) PRMerge(req Request) (Response, error) { //nolint:gocyclo
 		}
 		index = found.Index
 	}
-	snapshot, err := loadMergeSnapshot(ctxInfo, provider, index, mode)
+	snapshot, merged, err := loadMergeSnapshot(ctxInfo, provider, index, mode)
 	if err != nil {
 		if ctxInfo.config.Merge.Policy() == ogconfig.MergeApprovalNone && req.Index > 0 && snapshot.PRNumber > 0 {
 			return retryableMergeError(impriAction{}, snapshot,
@@ -106,8 +118,14 @@ func (s Service) PRMerge(req Request) (Response, error) { //nolint:gocyclo
 		}
 		return Response{}, err
 	}
+	if req.SelectedBranch != "" && snapshot.Head != req.SelectedBranch {
+		return Response{}, fmt.Errorf("selected branch %q does not match PR head %q", req.SelectedBranch, snapshot.Head)
+	}
 	if req.Index > 0 && snapshot.PRNumber != req.Index {
 		return Response{}, fmt.Errorf("provider returned PR #%d, want #%d", snapshot.PRNumber, req.Index)
+	}
+	if req.MergeRecovery && (!merged || req.Index <= 0 || req.SelectedBranch == "" || req.DryRun) {
+		return Response{}, fmt.Errorf("ordinary checkout recovery requires a confirmed merged PR and matching branch")
 	}
 	if ctxInfo.config.Merge.Policy() == ogconfig.MergeApprovalNone {
 		// No approval client or action exists in direct policy. The shared executor
@@ -196,27 +214,27 @@ func unavailableAfterCreateError(
 
 func loadMergeSnapshot(
 	ctxInfo *repoContext, provider gitprovider.Provider, index int64, mode string,
-) (PRMergeSnapshot, error) {
+) (PRMergeSnapshot, bool, error) {
 	if err := ValidatePositivePRID(index); err != nil {
-		return PRMergeSnapshot{}, err
+		return PRMergeSnapshot{}, false, err
 	}
 	pr, err := provider.GetPR(ctxInfo.Owner, ctxInfo.Repo, index)
 	if err != nil {
 		// Only request identity is known; leave unobserved forge identity unset.
-		return PRMergeSnapshot{PRNumber: index, PRURL: fallbackPRURL(ctxInfo, index), ExecutionMode: mode}, err
+		return PRMergeSnapshot{PRNumber: index, PRURL: fallbackPRURL(ctxInfo, index), ExecutionMode: mode}, false, err
 	}
 	if !validProviderPRIdentity(pr, index) {
-		return PRMergeSnapshot{}, fmt.Errorf("provider returned invalid PR snapshot for #%d", index)
+		return PRMergeSnapshot{}, false, fmt.Errorf("provider returned invalid PR snapshot for #%d", index)
 	}
 	if strings.TrimSpace(pr.Head) == "" || strings.TrimSpace(pr.HeadSHA) == "" || strings.TrimSpace(pr.Base) == "" {
-		return PRMergeSnapshot{}, fmt.Errorf("provider returned incomplete PR snapshot for #%d", index)
+		return PRMergeSnapshot{}, false, fmt.Errorf("provider returned incomplete PR snapshot for #%d", index)
 	}
 	prURL := pr.HTMLURL
 	if prURL == "" {
 		prURL = fallbackPRURL(ctxInfo, index)
 	}
 	if prURL == "" {
-		return PRMergeSnapshot{}, fmt.Errorf("provider returned PR #%d without a target URL", index)
+		return PRMergeSnapshot{}, false, fmt.Errorf("provider returned PR #%d without a target URL", index)
 	}
 	return PRMergeSnapshot{
 		Provider: string(ctxInfo.Provider), ForgeBaseURL: ctxInfo.BaseURL,
@@ -224,7 +242,7 @@ func loadMergeSnapshot(
 		HeadSHA: pr.HeadSHA, BaseBranch: pr.Base, MergeMethod: PRMergeMethodSquash,
 		ExecutionMode: mode, PRURL: prURL, Title: pr.Title, Head: pr.Head,
 		State: pr.State, Mergeable: pr.Mergeable,
-	}, nil
+	}, pr.Merged || strings.EqualFold(pr.State, "merged"), nil
 }
 
 func fallbackPRURL(ctxInfo *repoContext, index int64) string {
@@ -445,6 +463,10 @@ func (s Service) executeMerge(
 		strings.TrimSpace(currentSnapshot.BaseBranch) == "" || strings.TrimSpace(currentSnapshot.PRURL) == "" {
 		return retryableMergeError(action, approved, "the current pull request identity could not be verified")
 	}
+	if ctxInfo.MergeRecovery && ((!current.Merged && !strings.EqualFold(current.State, "merged")) ||
+		currentSnapshot.Head != ctxInfo.SelectedBranch || !mergeIdentityEqual(approved, currentSnapshot)) {
+		return Response{}, fmt.Errorf("ordinary checkout recovery requires a confirmed merged PR with matching identity")
+	}
 	if !mergeIdentityEqual(approved, currentSnapshot) {
 		return s.executionFailure(ctxInfo, client, action, approved, "pull request identity changed during merge request")
 	}
@@ -500,8 +522,7 @@ func (s Service) executeMerge(
 	if cleanupErr := s.prepareApprovedMergeCleanup(ctxInfo, approved); cleanupErr != nil {
 		detail := "checkout is not ready for automatic cleanup: " + cleanupErr.Error()
 		if ctxInfo.LinkedWorktree {
-			detail += fmt.Sprintf("; retry using worktree %q and explicit PR ID %d in the same mode",
-				ctxInfo.WorkDir, approved.PRNumber)
+			detail += "; " + mergeRetrySelector(ctxInfo, approved.PRNumber)
 		}
 		return retryableMergeError(action, approved, detail)
 	}
@@ -553,6 +574,8 @@ func (s Service) resolveMergeCleanupContext(ctxInfo *repoContext) (*repoContext,
 	}
 	cleanupCtx.githubBroker = s.githubBroker
 	cleanupCtx.ExplicitPR = ctxInfo.ExplicitPR
+	cleanupCtx.SelectedBranch = ctxInfo.SelectedBranch
+	cleanupCtx.MergeRecovery = ctxInfo.MergeRecovery
 	cleanupCtx.Branch, err = gitOutput(operationContext(ctxInfo), cleanupCtx.WorkDir, "rev-parse", "--abbrev-ref", "HEAD")
 	if err != nil {
 		return nil, err
@@ -581,8 +604,7 @@ func (s Service) finishRealMerge(
 	// repairs the receipt and continues through the same cleanup path.
 	if receipt.Merge.ReceiptError != "" {
 		if ctxInfo.LinkedWorktree {
-			receipt.Merge.Completion += fmt.Sprintf("; retry using worktree %q and explicit PR ID %d in the same mode",
-				ctxInfo.WorkDir, approved.PRNumber)
+			receipt.Merge.Completion += "; " + mergeRetrySelector(ctxInfo, approved.PRNumber)
 		}
 		return receipt, nil
 	}
@@ -608,7 +630,7 @@ func (s Service) finishExecutedRealMerge(
 		Detail:   "approval was already executed; no forge merge was attempted",
 	}
 	setMergeOutcome(result)
-	if ctxInfo.LinkedWorktree {
+	if ctxInfo.LinkedWorktree || ctxInfo.MergeRecovery {
 		provider, err := newProvider(ctxInfo)
 		if err != nil {
 			return cleanupRetryableResult(result, ctxInfo, err)
@@ -679,8 +701,8 @@ func cleanupRetryableResult(
 			"to finish checkout cleanup without merging again"
 	}
 	if ctxInfo != nil && ctxInfo.LinkedWorktree {
-		result.Completion = fmt.Sprintf("forge merge is complete; retry cleanup with worktree %q and "+
-			"explicit PR ID %d in the same mode; do not merge again", ctxInfo.WorkDir, result.Snapshot.PRNumber)
+		result.Completion = "forge merge is complete; " +
+			mergeRetrySelector(ctxInfo, result.Snapshot.PRNumber) + "; do not merge again"
 	}
 	result.Detail = "the forge merge is complete and must not run again; automatic checkout " +
 		"cleanup remains incomplete: " + cleanupErr
@@ -867,4 +889,12 @@ func setMergeOutcome(result *PRMergeResult) {
 		result.Completion = "repeat the same project, PR, and mode request when Impri approval state is available; " +
 			"completion requires a known Impri status"
 	}
+}
+
+func mergeRetrySelector(ctx *repoContext, id int64) string {
+	if ctx.SelectedBranch != "" {
+		return fmt.Sprintf("retry using project %q, branch %q and explicit PR ID %d in the same mode",
+			ctx.ProjectAlias, ctx.SelectedBranch, id)
+	}
+	return fmt.Sprintf("retry using worktree %q and explicit PR ID %d in the same mode", ctx.WorkDir, id)
 }

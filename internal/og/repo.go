@@ -39,6 +39,8 @@ type repoContext struct {
 	RegisteredDir    string
 	LinkedWorktree   bool
 	ExplicitPR       bool
+	SelectedBranch   string
+	MergeRecovery    bool
 	ProjectAlias     string
 	Archived         bool
 	Provider         gitprovider.ProviderType

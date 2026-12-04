@@ -241,10 +241,10 @@ func TestSourceMCPGeneratedSchemas(t *testing.T) {
 		required []string
 		optional []string
 	}{
-		{"source_list", []string{"project"}, []string{"path"}},
-		{"source_symbols", []string{"project", "path"}, nil},
-		{"source_read", []string{"project", "path"}, []string{"symbol_id", "offset", "limit"}},
-		{"source_search", []string{"project", "pattern"}, []string{"limit"}},
+		{"source_list", []string{"project"}, []string{"path", "branch"}},
+		{"source_symbols", []string{"project", "path"}, []string{"branch"}},
+		{"source_read", []string{"project", "path"}, []string{"symbol_id", "offset", "limit", "branch"}},
+		{"source_search", []string{"project", "pattern"}, []string{"limit", "branch"}},
 	}
 	for _, tc := range cases {
 		tool := byName[tc.name]
@@ -288,7 +288,7 @@ func TestSourceMCPGeneratedSchemas(t *testing.T) {
 				t.Fatalf("%s optional %s: %#v", tc.name, name, props)
 			}
 			wantType := "integer"
-			if name == "symbol_id" || name == "path" {
+			if name == "symbol_id" || name == "path" || name == "branch" {
 				wantType = "string"
 			}
 			if !schemaTypeIncludes(props[name].(map[string]any)["type"], wantType) {

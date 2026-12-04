@@ -68,6 +68,9 @@ func resolveWorkDir(cmd *cobra.Command, runtime commandRuntime) (workDir, alias 
 		if err != nil {
 			return "", "", err
 		}
+		if !entry.Worktree {
+			return "", "", fmt.Errorf("project %q has not enabled worktrees", entry.Alias)
+		}
 		return root, entry.Alias, nil
 	}
 	reference, _ := cmd.Flags().GetString("project")
@@ -78,6 +81,10 @@ func resolveWorkDir(cmd *cobra.Command, runtime commandRuntime) (workDir, alias 
 		workDir, err = os.Getwd()
 		if err != nil {
 			return "", "", fmt.Errorf("get working directory: %w", err)
+		}
+		_, entry, resolveErr := og.ResolveEnclosingWorktree(cmd.Context(), workDir, runtime.projects)
+		if resolveErr == nil && !entry.Worktree {
+			return "", "", fmt.Errorf("project %q has not enabled worktrees", entry.Alias)
 		}
 		return workDir, "", nil
 	}

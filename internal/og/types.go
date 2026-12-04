@@ -8,26 +8,29 @@ import (
 
 // Request is the typed input for one direct OG operation.
 type Request struct {
-	Context   context.Context `json:"-"`
-	WorkDir   string          `json:"work_dir,omitempty"`
-	Project   string          `json:"project,omitempty"`
-	URL       string          `json:"url,omitempty"`
-	Alias     string          `json:"alias,omitempty"`
-	Reference bool            `json:"reference,omitempty"`
-	Force     bool            `json:"force,omitempty"`
-	Tag       string          `json:"tag,omitempty"`
-	Bump      string          `json:"bump,omitempty"`
-	Title     *string         `json:"title,omitempty"`
-	Body      *string         `json:"body,omitempty"`
-	Index     int64           `json:"index,omitempty"`
-	State     string          `json:"state,omitempty"`
-	DryRun    bool            `json:"dry_run,omitempty"`
-	Wait      bool            `json:"wait,omitempty"`
-	Timeout   time.Duration   `json:"timeout,omitempty"`
-	Query     string          `json:"query,omitempty"`
-	Page      int             `json:"page,omitempty"`
-	PerPage   int             `json:"per_page,omitempty"`
-	Edits     []BodyEdit      `json:"edits,omitempty"`
+	Context        context.Context `json:"-"`
+	SelectedBranch string          `json:"-"`
+	MergeRecovery  bool            `json:"-"`
+	ProjectOnly    bool            `json:"-"`
+	WorkDir        string          `json:"work_dir,omitempty"`
+	Project        string          `json:"project,omitempty"`
+	URL            string          `json:"url,omitempty"`
+	Alias          string          `json:"alias,omitempty"`
+	Reference      bool            `json:"reference,omitempty"`
+	Force          bool            `json:"force,omitempty"`
+	Tag            string          `json:"tag,omitempty"`
+	Bump           string          `json:"bump,omitempty"`
+	Title          *string         `json:"title,omitempty"`
+	Body           *string         `json:"body,omitempty"`
+	Index          int64           `json:"index,omitempty"`
+	State          string          `json:"state,omitempty"`
+	DryRun         bool            `json:"dry_run,omitempty"`
+	Wait           bool            `json:"wait,omitempty"`
+	Timeout        time.Duration   `json:"timeout,omitempty"`
+	Query          string          `json:"query,omitempty"`
+	Page           int             `json:"page,omitempty"`
+	PerPage        int             `json:"per_page,omitempty"`
+	Edits          []BodyEdit      `json:"edits,omitempty"`
 }
 
 // Response is the typed result of one direct OG operation.

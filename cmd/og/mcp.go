@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"time"
@@ -23,8 +24,8 @@ type ogProjectInput struct {
 }
 
 type ogCheckoutInput struct {
-	Project  string `json:"project,omitempty" jsonschema:"registered project reference; use one of project and worktree"`
-	Worktree string `json:"worktree,omitempty" jsonschema:"absolute linked worktree root on the server"`
+	Project string `json:"project" jsonschema:"registered project reference"`
+	Branch  string `json:"branch,omitempty" jsonschema:"prepared branch checkout"`
 }
 
 type ogPushInput struct {
@@ -238,13 +239,9 @@ func inputSchemaFor[T any]() *jsonschema.Schema {
 			{Required: []string{"url"}},
 		}
 	}
-	if worktree := schema.Properties["worktree"]; worktree != nil {
-		worktree.MinLength = jsonschema.Ptr(1)
+	if branch := schema.Properties["branch"]; branch != nil {
+		branch.MinLength = jsonschema.Ptr(1)
 		schema.Properties[sourceProjectField].MinLength = jsonschema.Ptr(1)
-		schema.OneOf = []*jsonschema.Schema{
-			{Required: []string{sourceProjectField}},
-			{Required: []string{"worktree"}},
-		}
 	}
 	if state := schema.Properties["state"]; state != nil {
 		state.Default = json.RawMessage(`"` + og.PRStateOpen + `"`)
@@ -483,6 +480,7 @@ func callProject(
 	req og.Request,
 	operation func(og.Request) (og.Response, error),
 ) (og.Response, string, error) {
+	req.ProjectOnly = true
 	return callCheckout(ctx, projects, ogCheckoutInput{Project: reference}, req, operation)
 }
 
@@ -493,12 +491,26 @@ func callCheckout(
 	req og.Request,
 	operation func(og.Request) (og.Response, error),
 ) (og.Response, string, error) {
-	var entry project.Entry
-	var err error
-	if selector.Worktree != "" {
-		req.WorkDir, entry, err = og.ResolveWorktree(ctx, selector.Worktree, projects)
+	entry, err := resolveOGProject(projects, selector.Project)
+	if err == nil && selector.Branch == "" && req.Index == 0 && !req.ProjectOnly {
+		err = og.RequireDefaultCheckout(ctx, entry)
+	}
+	if err == nil && selector.Branch != "" {
+		var selected og.Checkout
+		if req.SelectedBranch != "" {
+			selected, err = og.ResolveCheckoutForMerge(ctx, projects, selector.Project, selector.Branch)
+			if err != nil && req.Index > 0 && !req.DryRun {
+				recovery, recoveryErr := og.ResolveOrdinaryMergeRecovery(ctx, projects, selector.Project, selector.Branch)
+				if recoveryErr == nil {
+					selected, err = recovery, nil
+					req.MergeRecovery = true
+				}
+			}
+		} else {
+			selected, err = og.ResolveCheckout(ctx, projects, selector.Project, selector.Branch)
+		}
+		req.WorkDir = selected.Path
 	} else {
-		entry, err = resolveOGProject(projects, selector.Project)
 		req.WorkDir = entry.Path
 	}
 	if err != nil {
@@ -583,6 +595,7 @@ func prCommentHandler(
 	}
 }
 
+//nolint:gocyclo // The handler validates the selector and routes merge outcomes.
 func prMergeHandler(
 	projects *project.Store, executor og.Executor,
 ) mcp.ToolHandlerFor[ogPRMergeInput, ogPRMergeOutput] {
@@ -595,13 +608,37 @@ func prMergeHandler(
 		if err != nil {
 			return nil, ogPRMergeOutput{}, err
 		}
+		entry, err := resolveOGProject(projects, input.Project)
+		if err != nil {
+			return nil, ogPRMergeOutput{}, err
+		}
+		if entry.Worktree && input.Branch == "" {
+			return nil, ogPRMergeOutput{}, fmt.Errorf("worktree-enabled project merge requires an explicit branch")
+		}
 		timeout := time.Duration(0)
 		if input.TimeoutSeconds != nil {
 			timeout = time.Duration(*input.TimeoutSeconds) * time.Second
 		}
 		req := og.Request{
-			Index: prID, DryRun: input.DryRun,
+			Index: prID, DryRun: input.DryRun, SelectedBranch: input.Branch,
 			Wait: input.Wait, Timeout: timeout,
+		}
+		if input.Branch != "" && prID == 0 {
+			selected, selectErr := og.ResolveCheckout(ctx, projects, input.Project, input.Branch)
+			entry, entryErr := resolveOGProject(projects, input.Project)
+			if selectErr != nil {
+				return nil, ogPRMergeOutput{}, selectErr
+			}
+			if entryErr != nil {
+				return nil, ogPRMergeOutput{}, entryErr
+			}
+			registeredPath, pathErr := filepath.EvalSymlinks(entry.Path)
+			if pathErr != nil {
+				return nil, ogPRMergeOutput{}, pathErr
+			}
+			if selected.Path != registeredPath {
+				return nil, ogPRMergeOutput{}, fmt.Errorf("linked merge requires an explicit PR ID")
+			}
 		}
 		if req, err = og.NormalizePRMergeRequest(req); err != nil {
 			return nil, ogPRMergeOutput{}, err

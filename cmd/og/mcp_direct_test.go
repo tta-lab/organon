@@ -81,7 +81,7 @@ func TestOGMCPUsesDirectExecutorAndPreservesToolContracts(t *testing.T) {
 	}
 	sort.Strings(gotNames)
 	wantNames := []string{
-		"auth_status", "clone", "issue_comment", "issue_comments", "issue_create",
+		"auth_status", "checkout_open", "clone", "issue_comment", "issue_comments", "issue_create",
 		"issue_edit_body", "issue_get", "issue_list", "issue_replace_body",
 		"issue_search", "issue_update_title", "pr_checks", "pr_comment", "pr_create",
 		"pr_edit_body", "pr_find", "pr_get", "pr_merge", "pr_modify",
